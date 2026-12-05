@@ -73,7 +73,7 @@ header small{
 
 nav{
   display:grid;
-  grid-template-columns:repeat(6,1fr);
+  grid-template-columns:repeat(7,1fr);
   gap:6px;
   background:#fff;
   padding:8px;
@@ -281,7 +281,7 @@ th,td{
 
   nav{
     top:62px;
-    grid-template-columns:repeat(6,1fr);
+    grid-template-columns:repeat(7,1fr);
     gap:4px;
     padding:6px
   }
@@ -352,12 +352,12 @@ th,td{
     alt="Logo ByC Descartables">
   <div class="brand-titles">
     <h1>ByC Descartables</h1>
-    <small>Sistema de gestión · versión 6.4</small>
+    <small>Sistema de gestión · versión 6.5</small>
   </div>
 </header>
 
 <nav id="nav">
-  <button data-page="inicio">🏠<br>Inicio</button>
+  <button data-page="pedidos">📝<br>Pedidos</button>
   <button data-page="productos">📦<br>Productos</button>
   <button data-page="ventas">🛒<br>Ventas</button>
   <button data-page="compras">🛍️<br>Compras</button>
@@ -367,44 +367,46 @@ th,td{
 
 <main>
 
-<section id="inicio" class="page active">
+<section id="pedidos" class="page active">
 
-  <div class="grid">
+  <div class="card">
+    <h2>📝 Preparar pedido de reposición</h2>
+    <p class="muted">Elegí los productos y cargá manualmente las cantidades que necesitás pedir. Esto es solo una planificación: no modifica el stock ni registra una compra.</p>
 
-    <div class="card stat">
-      Ventas hoy
-      <b id="hoyVentas">$0</b>
+    <label>Producto</label>
+    <select id="pedidoProducto"></select>
+
+    <div class="grid">
+      <div>
+        <label>Cantidad a pedir (paquetes)</label>
+        <input id="pedidoCantidad" type="text" inputmode="decimal" class="decimalInput" placeholder="Ej. 2,5">
+      </div>
+      <div>
+        <label>&nbsp;</label>
+        <button class="primary" onclick="agregarItemPedido()">➕ Agregar producto</button>
+      </div>
     </div>
-
-    <div class="card stat">
-      Ganancia hoy
-      <b id="hoyGanancia">$0</b>
-    </div>
-
-    <div class="card stat">
-      Ventas mes
-      <b id="mesVentas">$0</b>
-    </div>
-
-    <div class="card stat">
-      Ganancia mes
-      <b id="mesGanancia">$0</b>
-    </div>
-
+    <div id="pedidoInfoProducto" class="infoBox">Seleccioná un producto para ver su stock y costo.</div>
   </div>
 
   <div class="card">
-    <h3>Stock bajo</h3>
-    <div id="stockBajo" class="muted">
-      No hay productos cargados.
+    <h3>🛒 Detalle del pedido</h3>
+    <div id="pedidoBorrador"><span class="muted">Todavía no agregaste productos.</span></div>
+    <label>Nombre o referencia del pedido (opcional)</label>
+    <input id="pedidoNombre" placeholder="Ej. Reposición para la semana">
+    <label>Observaciones (opcional)</label>
+    <textarea id="pedidoNotas" placeholder="Proveedor, conversación con clientes, urgencias, etc."></textarea>
+    <div class="actions">
+      <button class="primary" onclick="guardarPedido()">💾 Guardar pedido</button>
+      <button class="secondary" onclick="limpiarPedido()">Limpiar borrador</button>
     </div>
   </div>
 
   <div class="card">
-    <h3>📒 Cuentas corrientes pendientes</h3>
-    <div id="inicioCuentas"></div>
+    <h3>📋 Pedidos guardados</h3>
+    <div id="listaPedidos"><span class="muted">Todavía no hay pedidos guardados.</span></div>
   </div>
-
+  <div id="inicioCuentas" style="display:none"></div>
 </section>
 
 
@@ -764,7 +766,7 @@ th,td{
    VERSION
 ===================================================== */
 
-const APP_VERSION='6.4';
+const APP_VERSION='6.5';
 
 
 /* =====================================================
@@ -777,6 +779,16 @@ const OLD_KEY='byc_demo_v2';
 let carrito=[];
 let compraCarrito=[];
 let db=null;
+
+// Los pedidos se guardan por separado para no alterar la base de datos existente.
+const PEDIDOS_KEY='byc_demo_v3_pedidos_reposicion';
+let pedidosReposicion=[];
+let pedidoBorrador=[];
+let pedidoEditandoId=null;
+try{
+  const guardados=JSON.parse(localStorage.getItem(PEDIDOS_KEY)||'[]');
+  pedidosReposicion=Array.isArray(guardados)?guardados:[];
+}catch(e){pedidosReposicion=[];}
 
 try{
   db=JSON.parse(
@@ -4395,7 +4407,9 @@ function exportarDatos(){
     exportadoEn:
       new Date().toISOString(),
 
-    db
+    db,
+
+    pedidosReposicion
 
   };
 
@@ -4543,6 +4557,11 @@ function importarDatos(ev){
       });
 
 
+      pedidosReposicion=Array.isArray(raw?.pedidosReposicion)
+        ?raw.pedidosReposicion
+        :pedidosReposicion;
+      guardarPedidosLocal();
+
       localStorage.setItem(
         KEY,
         JSON.stringify(db)
@@ -4605,6 +4624,118 @@ function esc(s){
 
 
 /* =====================================================
+   PEDIDOS DE REPOSICIÓN
+===================================================== */
+
+function guardarPedidosLocal(){
+  localStorage.setItem(PEDIDOS_KEY,JSON.stringify(pedidosReposicion));
+}
+
+function productoPedidoSeleccionado(){
+  const id=$('pedidoProducto')?.value;
+  return db.productos.find(p=>String(p.id)===String(id));
+}
+
+function actualizarInfoPedido(){
+  const p=productoPedidoSeleccionado();
+  const el=$('pedidoInfoProducto');
+  if(!el)return;
+  if(!p){el.textContent='Seleccioná un producto para ver su stock y costo.';return;}
+  el.innerHTML=`Stock actual: <b>${cantidad(p.stock)} paquetes</b> · Costo de compra por paquete: <b>${money(p.compra)}</b>`;
+}
+
+function renderPedidos(){
+  const select=$('pedidoProducto');
+  if(!select)return;
+  const anterior=select.value;
+  select.innerHTML='<option value="">Seleccionar producto...</option>'+db.productos.map(p=>`<option value="${esc(String(p.id))}">${esc(p.nombre)}</option>`).join('');
+  if(db.productos.some(p=>String(p.id)===String(anterior)))select.value=anterior;
+  actualizarInfoPedido();
+
+  const borrador=$('pedidoBorrador');
+  if(!pedidoBorrador.length){
+    borrador.innerHTML='<span class="muted">Todavía no agregaste productos.</span>';
+  }else{
+    borrador.innerHTML=pedidoBorrador.map((it,i)=>{
+      const p=db.productos.find(x=>String(x.id)===String(it.productoId));
+      const nombre=p?.nombre||it.producto||'Producto eliminado';
+      const subtotal=Number(it.cantidad||0)*Number(it.costo||0);
+      return `<div class="row" style="align-items:flex-start;border-bottom:1px solid #eee;padding:8px 0"><div style="flex:1;white-space:normal"><b>${esc(nombre)}</b><br><small class="muted">${cantidad(it.cantidad)} paq. × ${money(it.costo)} · ${money(subtotal)}</small></div><button class="secondary" onclick="cambiarCantidadItemPedido(${i})">✏️</button><button class="delete" onclick="quitarItemPedido(${i})">✖</button></div>`;
+    }).join('')+`<div class="total">Total estimado: ${money(pedidoBorrador.reduce((a,it)=>a+Number(it.cantidad||0)*Number(it.costo||0),0))}</div>`;
+  }
+
+  const lista=$('listaPedidos');
+  if(!pedidosReposicion.length){lista.innerHTML='<span class="muted">Todavía no hay pedidos guardados.</span>';return;}
+  lista.innerHTML=pedidosReposicion.slice().sort((a,b)=>String(b.fecha||'').localeCompare(String(a.fecha||''))).map(p=>{
+    const total=(p.items||[]).reduce((a,it)=>a+Number(it.cantidad||0)*Number(it.costo||0),0);
+    const fecha=p.fecha?new Date(p.fecha).toLocaleDateString('es-AR'):'Sin fecha';
+    return `<div class="card" style="background:#fafafa;margin:8px 0"><div class="row"><b>${esc(p.nombre||'Pedido de reposición')}</b><b>${money(total)}</b></div><small class="muted">${fecha} · ${(p.items||[]).length} productos</small>${p.notas?`<p class="muted">${esc(p.notas)}</p>`:''}<div class="actions"><button class="secondary" onclick="editarPedido('${p.id}')">✏️ Editar</button><button class="secondary" onclick="compartirPedido('${p.id}')">📲 WhatsApp</button><button class="delete" onclick="eliminarPedido('${p.id}')">🗑️ Eliminar</button></div></div>`;
+  }).join('');
+}
+
+function agregarItemPedido(){
+  const p=productoPedidoSeleccionado();
+  const cantidadPedido=numeroDecimal($('pedidoCantidad').value);
+  if(!p){alert('Seleccioná un producto.');return;}
+  if(!Number.isFinite(cantidadPedido)||cantidadPedido<=0){alert('Ingresá una cantidad válida mayor que cero.');return;}
+  const existente=pedidoBorrador.find(x=>String(x.productoId)===String(p.id));
+  if(existente)existente.cantidad=redondear(Number(existente.cantidad)+cantidadPedido);
+  else pedidoBorrador.push({productoId:p.id,producto:p.nombre,cantidad:cantidadPedido,costo:Number(p.compra)||0});
+  $('pedidoCantidad').value='';
+  renderPedidos();
+}
+
+function quitarItemPedido(i){pedidoBorrador.splice(i,1);renderPedidos();}
+
+function cambiarCantidadItemPedido(i){
+  const it=pedidoBorrador[i];if(!it)return;
+  const valor=prompt('Nueva cantidad en paquetes:',cantidad(it.cantidad));
+  if(valor===null)return;
+  const n=numeroDecimal(valor);
+  if(!Number.isFinite(n)||n<=0){alert('Cantidad inválida.');return;}
+  it.cantidad=n;renderPedidos();
+}
+
+function limpiarPedido(){
+  if(pedidoBorrador.length&&!confirm('¿Limpiar el pedido que estás preparando?'))return;
+  pedidoBorrador=[];pedidoEditandoId=null;
+  $('pedidoNombre').value='';$('pedidoNotas').value='';
+  renderPedidos();
+}
+
+function guardarPedido(){
+  if(!pedidoBorrador.length){alert('Agregá al menos un producto.');return;}
+  const pedido={id:pedidoEditandoId||('ped_'+Date.now()+'_'+Math.random().toString(36).slice(2,7)),nombre:$('pedidoNombre').value.trim(),notas:$('pedidoNotas').value.trim(),fecha:new Date().toISOString(),items:pedidoBorrador.map(x=>({...x}))};
+  const i=pedidosReposicion.findIndex(x=>String(x.id)===String(pedido.id));
+  if(i>=0)pedidosReposicion[i]=pedido;else pedidosReposicion.push(pedido);
+  guardarPedidosLocal();pedidoBorrador=[];pedidoEditandoId=null;
+  $('pedidoNombre').value='';$('pedidoNotas').value='';renderPedidos();
+  alert('Pedido guardado. No se modificó el stock.');
+}
+
+function editarPedido(id){
+  const p=pedidosReposicion.find(x=>String(x.id)===String(id));if(!p)return;
+  pedidoEditandoId=p.id;pedidoBorrador=(p.items||[]).map(x=>({...x}));
+  $('pedidoNombre').value=p.nombre||'';$('pedidoNotas').value=p.notas||'';
+  renderPedidos();document.getElementById('pedidos').scrollIntoView({behavior:'smooth'});
+}
+
+function eliminarPedido(id){
+  if(!confirm('¿Eliminar este pedido guardado?'))return;
+  pedidosReposicion=pedidosReposicion.filter(x=>String(x.id)!==String(id));guardarPedidosLocal();
+  if(String(pedidoEditandoId)===String(id))limpiarPedido();
+  renderPedidos();
+}
+
+function compartirPedido(id){
+  const p=pedidosReposicion.find(x=>String(x.id)===String(id));if(!p)return;
+  const lineas=(p.items||[]).map(it=>`• ${it.producto||'Producto'}: ${cantidad(it.cantidad)} paquetes × ${money(it.costo)} = ${money(Number(it.cantidad||0)*Number(it.costo||0))}`);
+  const total=(p.items||[]).reduce((a,it)=>a+Number(it.cantidad||0)*Number(it.costo||0),0);
+  const mensaje=`PEDIDO DE REPOSICIÓN - ByC Descartables\n${p.nombre||''}\n\n${lineas.join('\n')}\n\nTOTAL ESTIMADO: ${money(total)}${p.notas?'\n\nObservaciones: '+p.notas:''}`;
+  window.open('https://wa.me/?text='+encodeURIComponent(mensaje),'_blank');
+}
+
+/* =====================================================
    RENDER GENERAL
 ===================================================== */
 
@@ -4620,7 +4751,7 @@ function renderAll(){
 
   renderVentas();
 
-  renderInicio();
+  renderPedidos();
 
   renderRentabilidad();
 
@@ -4640,6 +4771,8 @@ function renderAll(){
 document.addEventListener(
   'DOMContentLoaded',
   ()=>{
+
+    $('pedidoProducto')?.addEventListener('change',actualizarInfoPedido);
 
     $('vProducto')
       .addEventListener(
